@@ -1,0 +1,79 @@
+name: Windows installed desktop regression
+on:
+  push:
+    branches: [verify/windows-package-4162]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 744ae31b7ca87216824c178989888809da5423a3
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build frontend and real CLI sidecar
+        run: |
+          npm ci --prefix crates/am-gui/ui --no-audit
+          npm --prefix crates/am-gui/ui run build
+          node scripts/prepare-sidecar.mjs --debug
+      - name: Run desktop and proxy regression tests
+        run: |
+          cargo test -p am-proxy --lib --locked
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          cargo test -p am-gui --lib --locked -- --include-ignored --nocapture
+      - name: Build NSIS installer with a test-only next version
+        working-directory: crates/am-gui/src-tauri
+        run: |
+          '{"version":"0.0.8","bundle":{"createUpdaterArtifacts":false}}' | Set-Content runner-version.json -Encoding utf8NoBOM
+          npm exec --yes --package=@tauri-apps/cli@2 -- tauri build --debug --bundles nsis --config runner-version.json
+      - name: Verify in-place upgrade on disposable Windows
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP 'baseline-0.0.7.exe'
+          Invoke-WebRequest 'https://github.com/lbjlaq/Antigravity-Manager/releases/download/antigravity-manager/Antigravity.Manager_0.0.7_x64-setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'CEC4DF509D33D23CA10DA207DCD5B5029C35ED64060F942E39697D5C1F0EE9DE') {throw 'Published installer hash mismatch'}
+          $new = @(Get-ChildItem -LiteralPath 'target/debug/bundle/nsis' -Filter '*-setup.exe')
+          if ($new.Count -ne 1) {throw 'Expected one new installer'}
+          $dir = Join-Path $env:LOCALAPPDATA 'Antigravity Manager'
+          $gui = Join-Path $dir 'am-gui.exe'
+          $cli = Join-Path $dir 'am.exe'
+          foreach ($setup in @($old,$new[0].FullName)) {
+            $install = Start-Process -FilePath $setup -ArgumentList '/S' -WindowStyle Hidden -PassThru
+            if (!$install.WaitForExit(180000) -or $install.ExitCode -ne 0) {throw 'Installer failed'}
+            if (!(Test-Path $gui) -or !(Test-Path $cli)) {throw 'Installed GUI or CLI missing'}
+            if ($setup -eq $old) {
+              $baseline = (Get-FileHash $gui).Hash
+              $data = Join-Path $env:USERPROFILE '.antigravity_tools'
+              New-Item -ItemType Directory -Force -Path $data | Out-Null
+              $prefs = Join-Path $data 'config.json'
+              '{"tray":{"enabled":true,"left_click_action":"popover","close_to_tray":true,"quiet_autostart":true,"lightweight_mode":true}}' | Set-Content $prefs -Encoding utf8NoBOM
+              $before = (Get-FileHash $prefs).Hash
+            }
+          }
+          if ((Get-FileHash $prefs).Hash -ne $before) {throw 'Upgrade changed user preferences'}
+          if ((Get-FileHash $gui).Hash -eq $baseline) {throw 'Upgrade did not replace GUI'}
+          if ((Get-FileHash $cli).Hash -ne (Get-FileHash target/debug/am.exe).Hash) {throw 'Sidecar hash mismatch'}
+          & $cli --version
+          if ($LASTEXITCODE) {throw 'Installed CLI failed'}
+          $primary = Start-Process -FilePath $gui -ArgumentList '--minimized' -WindowStyle Hidden -PassThru
+          $until = (Get-Date).AddSeconds(45)
+          while (!(Get-NetTCPConnection -OwningProcess $primary.Id -LocalPort 49271 -State Listen -ErrorAction SilentlyContinue)) {
+            if ($primary.HasExited -or (Get-Date) -gt $until) {throw 'Quiet startup failed'}
+            Start-Sleep -Milliseconds 300
+          }
+          Start-Sleep -Seconds 3
+          $primary.Refresh()
+          if ($primary.MainWindowHandle -ne 0) {throw 'Unexpected visible window during quiet startup'}
+          $second = Start-Process -FilePath $gui -WindowStyle Hidden -PassThru
+          if (!$second.WaitForExit(25000) -or $second.ExitCode -ne 0) {throw 'Activation failed'}
+          $primary.Refresh()
+          if ($primary.HasExited -or $primary.MainWindowHandle -eq 0) {throw 'No restored main window'}
+          'Verified installed upgrade, preserved preferences, quiet startup and second-instance restore.'
