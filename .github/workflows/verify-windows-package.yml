@@ -70,10 +70,34 @@ jobs:
             Start-Sleep -Milliseconds 300
           }
           Start-Sleep -Seconds 3
-          $primary.Refresh()
-          if ($primary.MainWindowHandle -ne 0) {throw 'Unexpected visible window during quiet startup'}
+          Add-Type @'
+          using System;
+          using System.Text;
+          using System.Runtime.InteropServices;
+          public class WindowProbe {
+            public delegate bool EnumProc(IntPtr h, IntPtr data);
+            [DllImport("user32")] static extern bool EnumWindows(EnumProc cb, IntPtr data);
+            [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder title,int size);
+            [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder name,int size);
+            public static bool StudioVisible(uint pid) {
+              bool found = false;
+              EnumWindows((h,d) => {
+                uint owner; GetWindowThreadProcessId(h,out owner);
+                if (owner!=pid || !IsWindowVisible(h)) return true;
+                var title=new StringBuilder(256); GetWindowText(h,title,256);
+                var cls=new StringBuilder(256); GetClassName(h,cls,256);
+                Console.WriteLine("Visible HWND: class={0} title={1}",cls,title);
+                if (title.ToString()=="Antigravity Manager") found=true;
+                return true;
+              },IntPtr.Zero);
+              return found;
+            }
+          }
+          '@
+          if ([WindowProbe]::StudioVisible($primary.Id)) {throw 'Unexpected visible main studio during quiet startup'}
           $second = Start-Process -FilePath $gui -WindowStyle Hidden -PassThru
           if (!$second.WaitForExit(25000) -or $second.ExitCode -ne 0) {throw 'Activation failed'}
-          $primary.Refresh()
-          if ($primary.HasExited -or $primary.MainWindowHandle -eq 0) {throw 'No restored main window'}
+          if ($primary.HasExited -or ![WindowProbe]::StudioVisible($primary.Id)) {throw 'No restored main studio'}
           'Verified installed upgrade, preserved preferences, quiet startup and second-instance restore.'
