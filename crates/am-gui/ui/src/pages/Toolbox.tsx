@@ -18,12 +18,13 @@ import {
 } from 'lucide-react';
 import { api, ProxyNode, ProxyIntegrations } from '../api';
 import { tUi } from '../i18n/ui';
+import { ProductInstallers } from '../components/ProductInstallers';
 
 interface ToolboxProps {
   lang: string;
 }
 
-type ToolboxSection = 'all' | 'proxy' | 'plugins' | 'operations';
+type ToolboxSection = 'all' | 'proxy' | 'plugins' | 'operations' | 'install';
 
 const OPERATION_EXAMPLES: ReadonlyArray<{
   key: string;
@@ -252,6 +253,7 @@ export const Toolbox: React.FC<ToolboxProps> = ({ lang }) => {
     { id: 'proxy', label: tUi(lang, 'toolbox_tab_proxy'), icon: ShieldCheck },
     { id: 'plugins', label: tUi(lang, 'toolbox_tab_plugins'), icon: Puzzle },
     { id: 'operations', label: tUi(lang, 'toolbox_operations'), icon: Terminal },
+    { id: 'install', label: lang.startsWith('zh') ? '安装与更新' : 'Install & update', icon: AppWindow },
   ];
 
   return (
@@ -942,6 +944,7 @@ export const Toolbox: React.FC<ToolboxProps> = ({ lang }) => {
             </div>
           </section>
         )}
+        {(activeSection === 'install' || activeSection === 'all') && <ProductInstallers lang={lang} />}
         {activeSection === 'operations' && (
           <section className="col-span-full min-w-0 rounded-2xl bg-white dark:bg-[#16181e] border border-slate-200/90 dark:border-white/[0.08] p-5 shadow-xs">
             <div className="flex items-center gap-2 mb-1.5">
