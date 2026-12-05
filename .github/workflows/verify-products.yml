@@ -17,3 +17,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo run --locked -p am-core --example verify_products
+      - if: failure() && runner.os == 'Linux'
+        run: |
+          for dir in ~/.local/share/antigravity{,-ide}; do
+            ls -la "$dir" | head -40
+            find "$dir" -maxdepth 4 -iname '*version*' | head -30
+            for file in "$dir"/resources/app/{package,product}.json; do
+              test -f "$file" && jq 'with_entries(select(.key|test("version";"i")))' "$file"
+            done
+          done
