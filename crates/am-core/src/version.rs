@@ -355,10 +355,7 @@ fn get_version_linux(exe_path: &Path) -> Result<AntigravityVersion> {
     } else {
         real_exe.parent()
     };
-    if let Some(version) = root
-        .and_then(|p| std::fs::read_to_string(p.join("version")).ok())
-        .and_then(|s| extract_semver(s.trim()))
-    {
+    if let Some(version) = root.and_then(|p| asar_package_version(&p.join("resources/app.asar"))) {
         return Ok(AntigravityVersion {
             short_version: version.clone(),
             bundle_version: version,
@@ -412,6 +409,33 @@ fn get_version_linux(exe_path: &Path) -> Result<AntigravityVersion> {
     Err(anyhow!(
         "Unable to statically determine Antigravity version on Linux"
     ))
+}
+
+/// Read the root package metadata without loading or launching the Electron application.
+#[cfg(target_os = "linux")]
+fn asar_package_version(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut prefix = [0u8; 16];
+    file.read_exact(&mut prefix).ok()?;
+    let header_len = u32::from_le_bytes(prefix[4..8].try_into().ok()?) as u64;
+    let json_len = u32::from_le_bytes(prefix[12..16].try_into().ok()?) as usize;
+    if json_len > 16 * 1024 * 1024 || header_len < json_len as u64 + 8 {
+        return None;
+    }
+    let mut header = vec![0; json_len];
+    file.read_exact(&mut header).ok()?;
+    let tree: serde_json::Value = serde_json::from_slice(&header).ok()?;
+    let entry = tree.get("files")?.get("package.json")?;
+    let offset = entry.get("offset")?.as_str()?.parse::<u64>().ok()?;
+    let size = entry.get("size")?.as_u64()?;
+    if size > 1024 * 1024 {
+        return None;
+    }
+    file.seek(SeekFrom::Start((8 + header_len).checked_add(offset)?))
+        .ok()?;
+    let package: serde_json::Value = serde_json::from_reader(file.take(size)).ok()?;
+    extract_semver(package.get("version")?.as_str()?)
 }
 
 #[cfg(test)]
