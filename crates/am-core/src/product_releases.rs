@@ -336,7 +336,23 @@ async fn install_package(product: Product, package: PathBuf, staging: PathBuf) -
         return install_cli_binary(&payload, &directory).await;
     }
     #[cfg(windows)]
-    return run(&package, &[]).await;
+    return match product {
+        Product::Desktop => run(&package, &["/S".as_ref()]).await,
+        Product::Ide => {
+            run(
+                &package,
+                &[
+                    "/SP-".as_ref(),
+                    "/VERYSILENT".as_ref(),
+                    "/SUPPRESSMSGBOXES".as_ref(),
+                    "/NORESTART".as_ref(),
+                    "/MERGETASKS=!runcode".as_ref(),
+                ],
+            )
+            .await
+        }
+        Product::Cli => unreachable!("CLI installation handled above"),
+    };
     #[cfg(unix)]
     {
         let ide = product == Product::Ide;
