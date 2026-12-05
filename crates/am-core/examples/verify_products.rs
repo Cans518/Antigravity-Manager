@@ -6,10 +6,11 @@ async fn main() -> anyhow::Result<()> {
     for product in [Product::Cli, Product::Desktop, Product::Ide] {
         let result: anyhow::Result<()> = async {
             let catalog = product.releases().await?;
-            let release = catalog.first().unwrap();
-            println!("Installing {product:?} {}", release.version);
-            product.install(&release.version).await?;
-            println!("Installed {product:?} {:?}", product.installed().await?);
+            for release in catalog[..2].iter().rev() {
+                println!("Installing {product:?} {}", release.version);
+                product.install(&release.version).await?;
+                println!("Installed {product:?} {:?}", product.installed().await?);
+            }
             Ok(())
         }.await;
         if let Err(error) = result { eprintln!("{product:?} failed: {error:#}"); failed = true; }
