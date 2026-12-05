@@ -15,13 +15,19 @@ function Installer({ product, zh }: { product: Product; zh: boolean }) {
     let current = true;
     setBusy(true);
     setMessage('');
-    invoke<[string | null, string[]]>('product_versions', { product }).then(([local, list]) => {
+    const localVersion = invoke<string | null>('installed_product_version', { product }).then(local => {
+      if (current) setInstalled(local);
+    });
+    const catalog = invoke<string[]>('product_versions', { product }).then(list => {
       if (!current) return;
-      setInstalled(local);
       setVersions(list);
       select(previous => list.includes(previous) ? previous : list[0] || '');
-    }).catch(error => { if (current) setMessage(String(error)); })
-      .finally(() => { if (current) setBusy(false); });
+    });
+    Promise.allSettled([localVersion, catalog]).then(results => {
+      if (!current) return;
+      setMessage(results.flatMap(r => r.status === 'rejected' ? [String(r.reason)] : []).join(' · '));
+      setBusy(false);
+    });
     return () => { current = false; };
   }, [product, checking]);
   const install = async () => {
