@@ -350,13 +350,27 @@ fn get_version_windows(exe_path: &Path) -> Result<AntigravityVersion> {
 #[cfg(target_os = "linux")]
 fn get_version_linux(exe_path: &Path) -> Result<AntigravityVersion> {
     let real_exe = std::fs::canonicalize(exe_path).unwrap_or_else(|_| exe_path.to_path_buf());
+    let root = if real_exe.is_dir() {
+        Some(real_exe.as_path())
+    } else {
+        real_exe.parent()
+    };
+    if let Some(version) = root
+        .and_then(|p| std::fs::read_to_string(p.join("version")).ok())
+        .and_then(|s| extract_semver(s.trim()))
+    {
+        return Ok(AntigravityVersion {
+            short_version: version.clone(),
+            bundle_version: version,
+        });
+    }
     let mut candidate_json_paths = Vec::new();
 
     let mut add_parent_candidates = |p: &Path| {
-        candidate_json_paths.push(p.join("resources/app/package.json"));
         candidate_json_paths.push(p.join("resources/app/product.json"));
-        candidate_json_paths.push(p.join("package.json"));
+        candidate_json_paths.push(p.join("resources/app/package.json"));
         candidate_json_paths.push(p.join("product.json"));
+        candidate_json_paths.push(p.join("package.json"));
     };
 
     if real_exe.is_dir() {
@@ -376,7 +390,11 @@ fn get_version_linux(exe_path: &Path) -> Result<AntigravityVersion> {
         if json_path.exists() {
             if let Ok(content) = std::fs::read_to_string(json_path) {
                 if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
-                    if let Some(version) = json.get("version").and_then(|v| v.as_str()) {
+                    if let Some(version) = json
+                        .get("ideVersion")
+                        .or_else(|| json.get("version"))
+                        .and_then(|v| v.as_str())
+                    {
                         if let Some(semver) = extract_semver(version) {
                             return Ok(AntigravityVersion {
                                 short_version: semver,
